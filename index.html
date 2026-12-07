@@ -197,6 +197,11 @@ footer{max-width:1100px;margin:10px auto 40px;padding:0 16px;font-size:12px;colo
     <button class="tb2 listen" data-big="each">각 3회씩 듣기</button>
     <button class="tb2 listen" data-big="all">전체 듣기</button>
     <button class="tb2 intro" data-big="intro">성조 설명 영상 (30초)</button>
+    <button class="tb2" id="tpDir" style="background:#16a085">📂 바탕화면 tailo 폴더 선택</button>
+    <button class="tb2" id="tpLoad" style="background:#7f8c8d">📁 mp4 파일 직접 선택</button>
+    <input type="file" id="tpDirFb" webkitdirectory hidden>
+    <input type="file" id="tpFiles" accept="video/mp4,.mp4" multiple hidden>
+    <div class="score" id="tpLoaded" style="margin-bottom:6px"></div>
     <div class="vwrap" id="tpVwrap">
       <video id="tpPlayer" preload="auto" playsinline></video>
       <div class="cbar">
@@ -523,6 +528,7 @@ const RAW=["tâi","uân","gí","hō","pîng","an","si̍t","tshài","tiám","sim"
 const SYL=[...new Set(RAW)];
 const PFX='대만어 성조 음성';
 const $1=id=>document.getElementById(id);
+const URLS={};
 const player=$1('tpPlayer'),wrap=$1('tpVwrap'),res=$1('tpResult'),fb=$1('tpFb'),sc=$1('tpScore');
 player.volume=volume;
 let cur=null,hist=[],timer=null,left=5,right=0,total=0,answered=false,curFile='';
@@ -535,7 +541,7 @@ $1('tpRow1').innerHTML=[1,2,3,4,5,7,8].map(t=>`<button data-t="${t}" aria-label=
 $1('tpRow2').innerHTML=ROW2.map(([t,c])=>`<button data-t="${t}" style="background:${c}" aria-label="${t}성">${t}성</button>`).join('');
 function showVideo(f,small){
   wrap.style.display='block';wrap.style.width=small?'34%':'100%';
-  if(curFile!==f){curFile=f;player.src=f;player.load()}
+  if(curFile!==f){curFile=f;player.src=URLS[f]||f;player.load()}
   player.volume=volume;
 }
 function playTone(t){
@@ -548,7 +554,38 @@ function playBig(k){
   if(wrap.style.display==='block'&&curFile===f){wrap.style.display='none';player.pause();return}
   showVideo(f,false);player.pause();
 }
-player.addEventListener('error',()=>{fb.innerHTML='⚠️ 영상 파일을 불러오지 못했습니다. <b>'+esc(curFile)+'</b> 파일을 index.html과 같은 폴더에 두었는지 확인하세요.'});
+player.addEventListener('error',()=>{fb.innerHTML='⚠️ 영상 <b>'+esc(curFile)+'</b> 을(를) 재생할 수 없습니다. 아래 “내 영상 파일 불러오기”로 mp4 파일을 선택해 주세요.'});
+/* local video files (kept only in this browser via IndexedDB; never uploaded) */
+const NEED=[...'1 2 3 4 5 7 8'.split(' ').map(file),file('each'),file('all'),file('intro')];
+function db(){return new Promise((res,rej)=>{const r=indexedDB.open('minnan_tp_videos',1);r.onupgradeneeded=()=>r.result.createObjectStore('v');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function dbPut(n,f){const d=await db();return new Promise((res,rej)=>{const t=d.transaction('v','readwrite');t.objectStore('v').put(f,n);t.oncomplete=res;t.onerror=()=>rej(t.error)})}
+async function dbAll(){const d=await db();return new Promise((res,rej)=>{const o={},t=d.transaction('v');const c=t.objectStore('v').openCursor();c.onsuccess=()=>{const x=c.result;if(x){o[x.key]=x.value;x.continue()}else res(o)};c.onerror=()=>rej(c.error)})}
+function setFile(name,blob){name=name.normalize('NFC');if(URLS[name])URL.revokeObjectURL(URLS[name]);URLS[name]=URL.createObjectURL(blob);if(curFile===name){curFile='';}}
+function status(){const n=NEED.filter(k=>URLS[k]).length;$1('tpLoaded').textContent=n?`불러온 영상 ${n} / ${NEED.length}개 (이 브라우저에만 저장됨)`:'영상 파일이 아직 없습니다. 위 버튼으로 mp4 10개를 선택해 주세요.'}
+async function loadFiles(list){
+  for(const f of list){const n=f.name.normalize('NFC');if(!/\.mp4$/i.test(n))continue;setFile(n,f);try{await dbPut(n,f)}catch(x){}}
+  status();
+}
+$1('tpDir').onclick=async()=>{
+  if(window.showDirectoryPicker){
+    try{
+      const d=await window.showDirectoryPicker({id:'tailo',startIn:'desktop',mode:'read'});
+      const fs=[];for await(const [n,h] of d.entries()){if(h.kind==='file'&&/\.mp4$/i.test(n))fs.push(await h.getFile())}
+      await loadFiles(fs);
+      if(!fs.length)$1('tpLoaded').textContent='선택한 폴더('+d.name+')에 mp4 파일이 없습니다. tailo 폴더를 선택해 주세요.';
+    }catch(e){if(e.name!=='AbortError')$1('tpLoaded').textContent='폴더를 열 수 없습니다: '+e.message}
+  }else{
+    $1('tpDirFb').click();
+  }
+};
+$1('tpDirFb').onchange=async e=>{await loadFiles(e.target.files);e.target.value=''};
+$1('tpLoad').onclick=()=>$1('tpFiles').click();
+$1('tpFiles').onchange=async e=>{
+  for(const f of e.target.files){const n=f.name.normalize('NFC');setFile(n,f);try{await dbPut(n,f)}catch(x){}}
+  e.target.value='';status();
+};
+status();
+dbAll().then(o=>{for(const n in o)if(!URLS[n])setFile(n,o[n]);status()}).catch(()=>{});
 function renderScore(){sc.textContent=mode()==='quiz'&&total?`맞힌 문제 ${right} / ${total}`:''}
 function clearMarks(){document.querySelectorAll('#p-tp .tgrid button').forEach(b=>b.classList.remove('ok','ng'))}
 function pick(){
